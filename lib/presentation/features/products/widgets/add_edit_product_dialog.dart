@@ -511,7 +511,7 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
     }).toList();
   }
 
-  Future<void> _addUnit() async {
+  Future<void> _addUnit() async {    final db = Provider.of<AppDatabase>(context, listen: false);
     if (_unitNameController.text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('يرجى إدخال اسم الوحدة')));
@@ -663,7 +663,7 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
     final unitsPerMain = Decimal.tryParse(_unitsPerMainUnitController.text) ?? Decimal.one;
     if (unitsPerMain > Decimal.zero && sellPrice > Decimal.zero) {
       final unitPrice = sellPrice / unitsPerMain;
-      _unitSellPriceController.text = unitPrice.toStringAsFixed(2);
+      _unitSellPriceController.text = unitPrice.toString().padRight(4).substring(0, 4);
     } else {
       _unitSellPriceController.text = '0';
     }
@@ -705,7 +705,7 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
           await db.into(db.productUnits).insert(ProductUnitsCompanion.insert(
                 productId: productId,
                 unitName: _baseUnitController.text,
-                unitFactor: const Value(Decimal.one),
+                unitFactor: Value(Decimal.parse("1")),
                 isBaseUnit: const Value(true),
                 isDefault: const Value(true),
               ));
@@ -768,4 +768,4 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
       }
     }
   }
-}�
+}

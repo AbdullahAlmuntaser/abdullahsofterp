@@ -42,7 +42,7 @@ class UnitConversionService {
 
     // Convert: baseQuantity / targetUnit.unitFactor
     // If 1 كيس = 10 قطم, and we have 50 قطم (base), then in كيس it's 50/10 = 5 كيس
-    return baseQuantity / targetUnit.unitFactor;
+    return (baseQuantity / targetUnit.unitFactor).toDecimal();
   }
 
   /// Convert a quantity from a unit to base unit

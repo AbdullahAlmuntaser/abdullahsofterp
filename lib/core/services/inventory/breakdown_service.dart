@@ -53,12 +53,13 @@ class InventoryBreakdownService {
 
       // 4. إضافة للوحدة الصغيرة (إنشاء Batch جديد أو التحديث على واحد موجود)
       // نبحث عن Batch موجود بنفس الوحدة الصغيرة وتاريخ الانتهاء
+final expiryDate = sourceBatch.expiryDate ?? DateTime(1970);
       final existingTargetBatch = await (db.select(db.productBatches)
-            ..where((b) =>
-                b.productId.equals(productId) &
-                b.warehouseId.equals(warehouseId) &
-                b.storedUnitId.equals(targetUnit.unitName) &
-                b.expiryDate.equals(sourceBatch.expiryDate ?? DateTime(1970))))
+          ..where((b) =>
+              b.productId.equals(productId) &
+              b.warehouseId.equals(warehouseId) &
+              b.storedUnitId.equals(targetUnit.unitName) &
+              b.expiryDate.equals(expiryDate)))
           .getSingleOrNull();
 
       if (existingTargetBatch != null) {
@@ -76,7 +77,7 @@ class InventoryBreakdownService {
                  expiryDate: Value(sourceBatch.expiryDate),
                  quantity: Value(Decimal.parse(resultingQuantity.toString())),
                  initialQuantity: Value(Decimal.parse(resultingQuantity.toString())),
-                 costPrice: Value((sourceBatch.costPrice / Decimal.parse(conversionFactor.toString())).toDecimal()),
+                 costPrice: Value(sourceBatch.costPrice),
                  storedUnitId: Value(targetUnit.unitName),
                  quantityInStoredUnit: Value(Decimal.parse(resultingQuantity.toString())),
                ),
