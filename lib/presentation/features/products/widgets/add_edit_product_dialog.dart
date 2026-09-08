@@ -472,7 +472,6 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
       ];
     }
     return _unitsList.asMap().entries.map((entry) {
-      final index = entry.key;
       final unit = entry.value;
       return Dismissible(
         key: Key('unit_${unit.id}'),
@@ -540,7 +539,7 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
       
       // Check if this unit name already exists
       final exists = existingUnits.any((u) => u.unitName == _unitNameController.text);
-      if (exists) {
+      if (exists && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('الوحدة "${_unitNameController.text}" موجودة بالفعل')));
         return;
@@ -550,9 +549,11 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
       for (final unit in existingUnits) {
         if (unit.unitName == _unitNameController.text && unit.unitFactor != Decimal.one) {
           // This would create a circular reference
-          ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('لا يمكن إنشاء مرجع دائري للوحدات')));
-          return;
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('لا يمكن إنشاء مرجع دائري للوحدات')));
+            return;
+          }
         }
       }
     }
@@ -560,7 +561,6 @@ class _AddEditProductDialogState extends State<AddEditProductDialog> {
     setState(() => _isAddingUnit = true);
 
     try {
-      final db = Provider.of<AppDatabase>(context, listen: false);
       final unitConversionService = sl<UnitConversionService>();
       
       await unitConversionService.addProductUnit(
