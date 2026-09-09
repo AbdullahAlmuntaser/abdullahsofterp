@@ -6,7 +6,6 @@ import 'package:supermarket/data/datasources/local/app_database.dart';
 import 'package:supermarket/core/services/inventory/barcode_generation_service.dart';
 import 'package:supermarket/core/services/inventory/unit_conversion_service.dart';
 import 'package:supermarket/injection_container.dart';
-import 'package:decimal/decimal.dart';
 import 'package:uuid/uuid.dart';
 
 class AddEditProductDialog extends StatefulWidget {

@@ -19,6 +19,7 @@ import 'core/theme/locale_provider.dart';
 import 'core/services/packaging_engine.dart';
 import 'data/datasources/local/app_database.dart';
 import 'core/services/inventory/inventory_costing_service.dart';
+import 'core/services/inventory/inventory_service.dart';
 import 'core/services/purchases/purchase_service.dart';
 
 import 'core/services/sales/pricing_service.dart';
@@ -147,125 +148,231 @@ Future<void> initDatabase() async {
 Future<void> initServices() async {
   debugPrint("DI: ==== Initializing Services ====");
   try {
-    if (sl.isRegistered<EventBusService>()) {
-      debugPrint("DI: Services already registered");
-      return;
+    // FIX: Removed broad early return that prevented re-initialization.
+    // Instead, each registration is made idempotent below.
+
+    // Register Core Module only if EventBusService is not already registered.
+    // EventBusService is the first service registered in registerCoreModule(),
+    // so checking it prevents re-registering all core services.
+    if (!sl.isRegistered<EventBusService>()) {
+      debugPrint("DI: Registering Core Module...");
+      registerCoreModule(sl);
+      debugPrint("DI: Core Module registered.");
+    } else {
+      debugPrint("DI: Core Module already registered, skipping.");
     }
 
-    debugPrint("DI: Registering Core Module...");
-    registerCoreModule(sl);
-    debugPrint("DI: Core Module registered.");
+    // Register LocaleProvider early since it depends on AppConfigService from core module
+    // Make registration idempotent - only register if not already registered
+    if (!sl.isRegistered<LocaleProvider>()) {
+      debugPrint("DI: Registering LocaleProvider...");
+      sl.registerLazySingleton<LocaleProvider>(
+        () => LocaleProvider(sl<AppConfigService>()),
+      );
+      debugPrint("DI: LocaleProvider registered.");
+    } else {
+      debugPrint("DI: LocaleProvider already registered, skipping.");
+    }
 
-    debugPrint("DI: Registering Accounting Module...");
-    registerAccountingModule(sl);
-    debugPrint("DI: Accounting Module registered.");
+    // Register Accounting Module only if not already registered
+    if (!sl.isRegistered<AccountingService>()) {
+      debugPrint("DI: Registering Accounting Module...");
+      registerAccountingModule(sl);
+      debugPrint("DI: Accounting Module registered.");
+    } else {
+      debugPrint("DI: Accounting Module already registered, skipping.");
+    }
 
-    debugPrint("DI: Registering Inventory Module...");
-    registerInventoryModule(sl);
-    debugPrint("DI: Inventory Module registered.");
+    // Register Inventory Module only if not already registered
+    if (!sl.isRegistered<InventoryService>()) {
+      debugPrint("DI: Registering Inventory Module...");
+      registerInventoryModule(sl);
+      debugPrint("DI: Inventory Module registered.");
+    } else {
+      debugPrint("DI: Inventory Module already registered, skipping.");
+    }
 
     debugPrint("DI: Initializing TransactionEngine...");
+    if (!sl.isRegistered<SerialNumberService>()) {
+      sl.registerLazySingleton<SerialNumberService>(
+          () => SerialNumberService(sl<AppDatabase>()));
+    }
     sl<TransactionEngine>().setSerialNumberService(sl<SerialNumberService>());
     debugPrint("DI: TransactionEngine initialized.");
 
-    debugPrint("DI: Registering Purchase Module...");
-    registerPurchaseModule(sl);
-    debugPrint("DI: Purchase Module registered.");
+    // Register Purchase Module only if not already registered
+    if (!sl.isRegistered<PurchaseService>()) {
+      debugPrint("DI: Registering Purchase Module...");
+      registerPurchaseModule(sl);
+      debugPrint("DI: Purchase Module registered.");
+    } else {
+      debugPrint("DI: Purchase Module already registered, skipping.");
+    }
 
-    debugPrint("DI: Registering Sales Module...");
-    registerSalesModule(sl);
-    debugPrint("DI: Sales Module registered.");
+    // Register Sales Module only if not already registered
+    if (!sl.isRegistered<LoyaltyService>()) {
+      debugPrint("DI: Registering Sales Module...");
+      registerSalesModule(sl);
+      debugPrint("DI: Sales Module registered.");
+    } else {
+      debugPrint("DI: Sales Module already registered, skipping.");
+    }
 
-    debugPrint("DI: Registering HR Module...");
-    registerHRModule(sl);
-    debugPrint("DI: HR Module registered.");
+    // Register HR Module only if not already registered
+    if (!sl.isRegistered<HRService>()) {
+      debugPrint("DI: Registering HR Module...");
+      registerHRModule(sl);
+      debugPrint("DI: HR Module registered.");
+    } else {
+      debugPrint("DI: HR Module already registered, skipping.");
+    }
 
     final db = sl<AppDatabase>();
 
     debugPrint("DI: Registering services not in modules...");
-    // NOTE: UnitConversionService is registered in inventory_module.dart
     // NOTE: AutoBreakService is registered in hr_module.dart
     // NOTE: LoyaltyService is registered in sales_module.dart
-    sl.registerLazySingleton<DriveBackupService>(() => DriveBackupService(db));
-    sl.registerLazySingleton<AssetService>(() => AssetService(db));
-    sl.registerLazySingleton<CommunicationService>(
-        () => CommunicationService());
-    sl.registerLazySingleton<ProductionService>(() => ProductionService(db));
-    sl.registerLazySingleton<SystemAuditor>(() => SystemAuditor(db));
-    sl.registerLazySingleton<ErpDataService>(
-      () => ErpDataService(db, sl<InventoryCostingService>()),
-    );
-    sl.registerLazySingleton<ProfitabilityService>(
-      () => ProfitabilityService(db),
-    );
+
+    if (!sl.isRegistered<DriveBackupService>()) {
+      sl.registerLazySingleton<DriveBackupService>(() => DriveBackupService(db));
+    }
+    if (!sl.isRegistered<AssetService>()) {
+      sl.registerLazySingleton<AssetService>(() => AssetService(db));
+    }
+    if (!sl.isRegistered<CommunicationService>()) {
+      sl.registerLazySingleton<CommunicationService>(() => CommunicationService());
+    }
+    if (!sl.isRegistered<ProductionService>()) {
+      sl.registerLazySingleton<ProductionService>(() => ProductionService(db));
+    }
+    if (!sl.isRegistered<SystemAuditor>()) {
+      sl.registerLazySingleton<SystemAuditor>(() => SystemAuditor(db));
+    }
+    if (!sl.isRegistered<ErpDataService>()) {
+      sl.registerLazySingleton<ErpDataService>(
+        () => ErpDataService(db, sl<InventoryCostingService>()),
+      );
+    }
+    if (!sl.isRegistered<ProfitabilityService>()) {
+      sl.registerLazySingleton<ProfitabilityService>(
+        () => ProfitabilityService(db),
+      );
+    }
     // NOTE: PdfInvoiceService is registered in core_module.dart
-    sl.registerLazySingleton<FastAccessService>(() => FastAccessService());
-    sl.registerLazySingleton<CacheService>(() => CacheService());
-    sl.registerLazySingleton<PaginatedQuery>(
-        () => PaginatedQuery(sl<AppDatabase>()));
-    sl.registerLazySingleton<MultiLevelApprovalService>(
-      () => MultiLevelApprovalService(sl<AppConfigService>()),
-    );
+    if (!sl.isRegistered<FastAccessService>()) {
+      sl.registerLazySingleton<FastAccessService>(() => FastAccessService());
+    }
+    if (!sl.isRegistered<CacheService>()) {
+      sl.registerLazySingleton<CacheService>(() => CacheService());
+    }
+    if (!sl.isRegistered<PaginatedQuery>()) {
+      sl.registerLazySingleton<PaginatedQuery>(
+          () => PaginatedQuery(sl<AppDatabase>()));
+    }
+    if (!sl.isRegistered<MultiLevelApprovalService>()) {
+      sl.registerLazySingleton<MultiLevelApprovalService>(
+        () => MultiLevelApprovalService(sl<AppConfigService>()),
+      );
+    }
     // NOTE: EndOfServiceBenefitService is registered in hr_module.dart
     // Register missing ChangeNotifier providers
-    sl.registerLazySingleton<CreditNoteProvider>(
-      () => CreditNoteProvider(sl<CreditNoteService>()),
-    );
-    sl.registerLazySingleton<WhtProvider>(
-      () => WhtProvider(sl<WithholdingTaxService>()),
-    );
-    sl.registerLazySingleton<CommissionProvider>(
-      () => CommissionProvider(sl<SalesCommissionService>(), db),
-    );
-    sl.registerLazySingleton<AttendanceProvider>(
-      () => AttendanceProvider(sl<AttendanceService>()),
-    );
-    sl.registerLazySingleton<LeaveProvider>(
-      () => LeaveProvider(sl<LeaveManagementService>()),
-    );
-    sl.registerLazySingleton<SerialNumberProvider>(
-      () => SerialNumberProvider(sl<SerialNumberService>(), db),
-    );
+    if (!sl.isRegistered<CreditNoteProvider>()) {
+      sl.registerLazySingleton<CreditNoteProvider>(
+        () => CreditNoteProvider(sl<CreditNoteService>()),
+      );
+    }
+    if (!sl.isRegistered<WhtProvider>()) {
+      sl.registerLazySingleton<WhtProvider>(
+        () => WhtProvider(sl<WithholdingTaxService>()),
+      );
+    }
+    if (!sl.isRegistered<CommissionProvider>()) {
+      sl.registerLazySingleton<CommissionProvider>(
+        () => CommissionProvider(sl<SalesCommissionService>(), db),
+      );
+    }
+    if (!sl.isRegistered<AttendanceProvider>()) {
+      sl.registerLazySingleton<AttendanceProvider>(
+        () => AttendanceProvider(sl<AttendanceService>()),
+      );
+    }
+    if (!sl.isRegistered<LeaveProvider>()) {
+      sl.registerLazySingleton<LeaveProvider>(
+        () => LeaveProvider(sl<LeaveManagementService>()),
+      );
+    }
+    if (!sl.isRegistered<SerialNumberProvider>()) {
+      sl.registerLazySingleton<SerialNumberProvider>(
+        () => SerialNumberProvider(sl<SerialNumberService>(), db),
+      );
+    }
 
     debugPrint("DI: Registering providers...");
-    sl.registerLazySingleton<AuthProvider>(
-      () => AuthProvider(db, sl<PermissionService>(), sl<SecurityService>()),
-    );
-    sl.registerLazySingleton<ThemeProvider>(() => ThemeProvider());
-    sl.registerLazySingleton<LocaleProvider>(
-      () => LocaleProvider(sl<AppConfigService>()),
-    );
-    sl.registerLazySingleton<CommandCenterProvider>(() => CommandCenterProvider(
+    if (!sl.isRegistered<AuthProvider>()) {
+      sl.registerLazySingleton<AuthProvider>(
+        () => AuthProvider(db, sl<PermissionService>(), sl<SecurityService>()),
+      );
+    }
+    if (!sl.isRegistered<ThemeProvider>()) {
+      sl.registerLazySingleton<ThemeProvider>(() => ThemeProvider());
+    }
+    if (!sl.isRegistered<CommandCenterProvider>()) {
+      sl.registerLazySingleton<CommandCenterProvider>(
+        () => CommandCenterProvider(
           db,
           sl<FastAccessService>(),
-        ));
-    sl.registerFactory<ProductsProvider>(() => ProductsProvider(db));
-    sl.registerFactory<AccountingProvider>(
-        () => AccountingProvider(db, sl<AccountingService>()));
-    sl.registerFactory<PurchaseProvider>(
-      () => PurchaseProvider(db, sl<PurchaseService>()),
-    );
-    sl.registerFactory<ShiftProvider>(
-      () => ShiftProvider(sl<ShiftService>()),
-    );
-    sl.registerFactory<HRProvider>(() => HRProvider(sl<HRService>()));
-    sl.registerFactory<PayrollProvider>(
-      () => PayrollProvider(sl<HRService>(), sl<PayrollService>()),
-    );
-    sl.registerFactory<StockTransferProvider>(
-      () => StockTransferProvider(sl<StockTransferService>()),
-    );
-    sl.registerFactory<AssetProvider>(
-      () => AssetProvider(sl<AssetService>()),
-    );
-    sl.registerFactory<CustomerStatementProvider>(
-      () => CustomerStatementProvider(),
-    );
-    sl.registerFactory<DashboardProvider>(() => DashboardProvider(db));
-    sl.registerFactory<PosBloc>(
-      () => PosBloc(db, sl<PricingService>(), sl<TransactionEngine>(),
-          sl<PackagingEngine>(), loyaltyService: sl<LoyaltyService>()),
-    );
+        ),
+      );
+    }
+    if (!sl.isRegistered<ProductsProvider>()) {
+      sl.registerFactory<ProductsProvider>(() => ProductsProvider(db));
+    }
+    if (!sl.isRegistered<AccountingProvider>()) {
+      sl.registerFactory<AccountingProvider>(
+          () => AccountingProvider(db, sl<AccountingService>()));
+    }
+    if (!sl.isRegistered<PurchaseProvider>()) {
+      sl.registerFactory<PurchaseProvider>(
+        () => PurchaseProvider(db, sl<PurchaseService>()),
+      );
+    }
+    if (!sl.isRegistered<ShiftProvider>()) {
+      sl.registerFactory<ShiftProvider>(
+        () => ShiftProvider(sl<ShiftService>()),
+      );
+    }
+    if (!sl.isRegistered<HRProvider>()) {
+      sl.registerFactory<HRProvider>(() => HRProvider(sl<HRService>()));
+    }
+    if (!sl.isRegistered<PayrollProvider>()) {
+      sl.registerFactory<PayrollProvider>(
+        () => PayrollProvider(sl<HRService>(), sl<PayrollService>()),
+      );
+    }
+    if (!sl.isRegistered<StockTransferProvider>()) {
+      sl.registerFactory<StockTransferProvider>(
+        () => StockTransferProvider(sl<StockTransferService>()),
+      );
+    }
+    if (!sl.isRegistered<AssetProvider>()) {
+      sl.registerFactory<AssetProvider>(
+        () => AssetProvider(sl<AssetService>()),
+      );
+    }
+    if (!sl.isRegistered<CustomerStatementProvider>()) {
+      sl.registerFactory<CustomerStatementProvider>(
+        () => CustomerStatementProvider(),
+      );
+    }
+    if (!sl.isRegistered<DashboardProvider>()) {
+      sl.registerFactory<DashboardProvider>(() => DashboardProvider(db));
+    }
+    if (!sl.isRegistered<PosBloc>()) {
+      sl.registerFactory<PosBloc>(
+        () => PosBloc(db, sl<PricingService>(), sl<TransactionEngine>(),
+            sl<PackagingEngine>(), loyaltyService: sl<LoyaltyService>()),
+      );
+    }
     debugPrint("DI: Seeding default accounts...");
     try {
       await sl<AccountingService>().seedDefaultAccounts();

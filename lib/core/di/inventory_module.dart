@@ -11,12 +11,9 @@ import 'package:supermarket/core/services/inventory/serial_number_service.dart';
 import 'package:supermarket/core/services/inventory/barcode_generation_service.dart';
 import 'package:supermarket/core/services/inventory/barcode_scanner_service.dart';
 import 'package:supermarket/core/services/inventory/product_image_service.dart';
-import 'package:supermarket/core/services/inventory/unit_conversion_service.dart';
 import 'package:supermarket/core/services/audit_service.dart';
 import 'package:supermarket/core/services/app_config_service.dart';
 import 'package:supermarket/data/datasources/local/app_database.dart';
-import 'package:supermarket/data/datasources/local/daos/products_dao.dart';
-import 'package:supermarket/data/datasources/local/daos/product_units_dao.dart';
 
 void registerInventoryModule(GetIt sl) {
   final db = sl<AppDatabase>();
@@ -57,10 +54,4 @@ void registerInventoryModule(GetIt sl) {
   sl.registerLazySingleton<ProductImageService>(
     () => ProductImageService(),
   );
-  sl.registerLazySingleton<UnitConversionService>(
-    () => UnitConversionService(
-      productsDao: sl<ProductsDao>(),
-      productUnitsDao: sl<ProductUnitsDao>(),
-    ),
-  );
-}
+  }
