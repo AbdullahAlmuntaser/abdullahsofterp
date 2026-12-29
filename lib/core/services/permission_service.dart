@@ -194,11 +194,15 @@ class PermissionService {
   };
 
   void _invalidateCache({String? role}) {
-    if (role != null) {
-      _cache.remove(role);
-    } else {
+    if (role == null) {
       _cache.clear();
+      return;
     }
+
+    // Cache keys are stored as '<role>:<permissionCode>', not as the role
+    // itself. Remove every cached permission for the changed role.
+    final prefix = '$role:';
+    _cache.removeWhere((key, _) => key.startsWith(prefix));
   }
 
   Future<void> seedPermissions() async {
