@@ -53,11 +53,27 @@ class BackupService {
         );
       }
 
-      // Force WAL checkpoint to ensure all data is flushed to the main file
+      // A backup of only the main file is safe only after WAL has been
+      // checkpointed successfully. Never silently continue on a busy WAL.
       try {
-        await database.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
-      } catch (_) {
-        // WAL mode may not be active; proceed anyway
+        final checkpoint = await database
+            .customSelect('PRAGMA wal_checkpoint(TRUNCATE)')
+            .getSingle();
+        final busy = checkpoint.data.values.first;
+        if (busy is int && busy != 0) {
+          return BackupResult(
+            success: false,
+            message: 'قاعدة البيانات مشغولة ولم تكتمل مزامنة سجل WAL. أعد المحاولة.',
+            errorCode: 'WAL_CHECKPOINT_BUSY',
+          );
+        }
+      } catch (e) {
+        return BackupResult(
+          success: false,
+          message: 'تعذر تأمين بيانات قاعدة البيانات قبل النسخ الاحتياطي: ${e.toString()}',
+          errorCode: 'WAL_CHECKPOINT_FAILED',
+          error: e,
+        );
       }
 
       // Generate backup filename
