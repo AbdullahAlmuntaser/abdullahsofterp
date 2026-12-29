@@ -229,23 +229,45 @@ class BackupService {
       // Get current database file
       final dbFile = await _getDatabaseFile();
 
-      // Create a pre-restore safety backup
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      // Checkpoint WAL before copying the live database file. Copying first
+      // could omit committed data that is still present in the WAL sidecar.
+      try {
+        final checkpoint = await database
+            .customSelect('PRAGMA wal_checkpoint(TRUNCATE)')
+            .getSingle();
+        final busy = checkpoint.data.values.first;
+        if (busy is int && busy != 0) {
+          throw StateError(
+            'WAL checkpoint could not complete (busy=$busy); restore was cancelled.',
+          );
+        }
+      } catch (e) {
+        debugPrint('Backup: WAL checkpoint failed; restore cancelled: $e');
+        return BackupResult(
+          success: false,
+          message: 'تعذر تأمين قاعدة البيانات الحالية قبل الاستعادة. لم يتم تنفيذ الاستعادة.',
+          errorCode: 'PRE_RESTORE_CHECKPOINT_FAILED',
+          error: e,
+        );
+      }
+
+      // Create and verify a pre-restore safety backup after WAL checkpoint.
+      final timestamp = DateTime.now().microsecondsSinceEpoch;
       final preRestorePath = '${dbFile.path}.pre_restore_$timestamp.db';
       final preRestoreBackup = File(preRestorePath);
 
       if (await dbFile.exists()) {
+        final originalSize = await dbFile.length();
         await dbFile.copy(preRestoreBackup.path);
+        if (!await preRestoreBackup.exists() ||
+            await preRestoreBackup.length() != originalSize) {
+          throw StateError(
+            'Pre-restore safety backup verification failed; restore was cancelled.',
+          );
+        }
       }
 
       try {
-        // Force WAL checkpoint on current DB before restore
-        try {
-          await database.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
-        } catch (e) {
-          debugPrint('Backup: WAL checkpoint failed: $e');
-        }
-
         // Close current database connections
         await database.close();
 
