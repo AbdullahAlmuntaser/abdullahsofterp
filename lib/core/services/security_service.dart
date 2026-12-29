@@ -193,10 +193,20 @@ class SecurityService {
   }
 
   Future<void> logout(String token) async {
+    final session = await db.customSelect(
+      'SELECT user_id FROM user_sessions WHERE token = ? LIMIT 1',
+      variables: [Variable(token)],
+    ).getSingleOrNull();
+
     await db.customStatement(
       'DELETE FROM user_sessions WHERE token = ?',
       [token],
     );
+
+    final userId = session?.data['user_id'] as String?;
+    if (userId != null) {
+      await _storage.delete(key: 'auth_token_$userId');
+    }
   }
 
   Future<void> logoutAllSessions(String userId) async {
@@ -204,6 +214,7 @@ class SecurityService {
       'DELETE FROM user_sessions WHERE user_id = ?',
       [userId],
     );
+    await _storage.delete(key: 'auth_token_$userId');
   }
 
   // ==================== ACCOUNT LOCKOUT ====================
@@ -214,8 +225,11 @@ class SecurityService {
         'INSERT INTO login_attempts (id, user_id, attempted_at, success) VALUES (?, ?, ?, 0)',
         [const Uuid().v4(), userId, DateTime.now().toIso8601String()],
       );
-    } catch (_) {
-      // Table might not exist yet, ignore
+    } catch (e) {
+      // Do not silently disable lockout when recording a failed attempt fails.
+      throw BusinessException(
+        message: 'تعذر تسجيل محاولة الدخول الفاشلة. حاول مرة أخرى.',
+      );
     }
   }
 
@@ -240,8 +254,11 @@ class SecurityService {
       ).getSingleOrNull();
       final count = result?.data['attempt_count'] ?? 0;
       return count >= maxLoginAttempts;
-    } catch (_) {
-      return false;
+    } catch (e) {
+      // Fail closed: a database error must not be interpreted as an unlocked account.
+      throw BusinessException(
+        message: 'تعذر التحقق من حالة قفل الحساب. حاول مرة أخرى.',
+      );
     }
   }
 
