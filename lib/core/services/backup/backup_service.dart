@@ -78,24 +78,44 @@ class BackupService {
         );
       }
 
-      // Verify backup integrity
+      // Verify the copied backup file itself, using the same SQLCipher
+      // key as the application database. Checking 'database' here would only
+      // re-check the live database and would not validate the copied file.
+      sqlite.Database? backupDb;
       try {
-        final testDb = await database
-            .customSelect(
-              'PRAGMA integrity_check',
-            )
-            .get();
-        final testResult = testDb.first.data.values.first.toString();
-        if (testResult != 'ok') {
+        backupDb = sqlite.sqlite3.open(
+          backupFile.path,
+          mode: sqlite.OpenMode.readOnly,
+        );
+        if (!SecurityService.useFakeKeyForTesting) {
+          final key = await SecurityService.getDatabaseKey();
+          final escapedKey = key.replaceAll("'", "''");
+          backupDb.execute("PRAGMA key = '$escapedKey'");
+        }
+        final integrityRows = backupDb.select('PRAGMA integrity_check;');
+        final integrityResult = integrityRows.isEmpty
+            ? 'no integrity result'
+            : integrityRows.first.values.first.toString();
+        if (integrityResult != 'ok') {
           await backupFile.delete();
           return BackupResult(
             success: false,
-            message: 'النسخة الاحتياطية تالفة: $testResult',
+            message: 'النسخة الاحتياطية تالفة: $integrityResult',
             errorCode: 'BACKUP_CORRUPT',
           );
         }
-      } catch (_) {
-        // Backup file integrity check is optional
+      } catch (e) {
+        if (await backupFile.exists()) {
+          await backupFile.delete();
+        }
+        return BackupResult(
+          success: false,
+          message: 'تعذر التحقق من سلامة ملف النسخة الاحتياطية: ${e.toString()}',
+          errorCode: 'BACKUP_VALIDATION_FAILED',
+          error: e,
+        );
+      } finally {
+        backupDb?.dispose();
       }
 
       // Create metadata file
