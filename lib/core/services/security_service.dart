@@ -225,7 +225,7 @@ class SecurityService {
         'INSERT INTO login_attempts (id, user_id, attempted_at, success) VALUES (?, ?, ?, 0)',
         [const Uuid().v4(), userId, DateTime.now().toIso8601String()],
       );
-    } catch (e) {
+    } catch (_) {
       // Do not silently disable lockout when recording a failed attempt fails.
       throw BusinessException(
         message: 'تعذر تسجيل محاولة الدخول الفاشلة. حاول مرة أخرى.',
