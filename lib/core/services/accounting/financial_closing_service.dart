@@ -101,97 +101,106 @@ class FinancialClosingService {
     required String periodId,
     required String userId,
   }) async {
-    final validation = await validateBeforeMonthlyClosing(periodId);
-    if (!validation.isValid) {
-      return ClosingResult(
-        success: false,
-        error: validation.errors.join(', '),
-        message: '',
-        journalEntryId: null,
+    return db.transaction(() async {
+      final validation = await validateBeforeMonthlyClosing(periodId);
+      if (!validation.isValid) {
+        return ClosingResult(
+          success: false,
+          error: validation.errors.join(', '),
+          message: '',
+          journalEntryId: null,
+        );
+      }
+
+      final period = await (db.select(
+        db.accountingPeriods,
+      )..where((p) => p.id.equals(periodId)))
+          .getSingle();
+
+      final incomeStatement = await reportService.getIncomeStatement(
+        startDate: period.startDate,
+        endDate: period.endDate,
       );
-    }
 
-    final period = await (db.select(
-      db.accountingPeriods,
-    )..where((p) => p.id.equals(periodId)))
-        .getSingle();
+      final entryId = await _createClosingEntry(
+        periodId: periodId,
+        netIncome: incomeStatement.netIncome,
+        periodEndDate: period.endDate,
+      );
 
-    final incomeStatement = await reportService.getIncomeStatement(
-      startDate: period.startDate,
-      endDate: period.endDate,
-    );
+      await (db.update(db.accountingPeriods)
+            ..where((p) => p.id.equals(periodId)))
+          .write(const AccountingPeriodsCompanion(isClosed: Value(true)));
 
-    await _createClosingEntry(
-      netIncome: Decimal.parse(incomeStatement.netIncome.toString()),
-      periodEndDate: period.endDate,
-    );
+      await _auditService.logCreate(
+        'AccountingPeriod',
+        periodId,
+        details: 'إقفال شهري - صافي الربح: ${incomeStatement.netIncome}',
+      );
 
-    await (db.update(db.accountingPeriods)..where((p) => p.id.equals(periodId)))
-        .write(const AccountingPeriodsCompanion(isClosed: Value(true)));
-
-    await _auditService.logCreate(
-      'AccountingPeriod',
-      periodId,
-      details: 'إقفال شهري - صافي الربح: ${incomeStatement.netIncome}',
-    );
-
-    return ClosingResult(
-      success: true,
-      error: null,
-      message: 'تم إقفال الفترة بنجاح',
-      journalEntryId: null,
-      netIncome: incomeStatement.netIncome,
-    );
+      return ClosingResult(
+        success: true,
+        error: null,
+        message: 'تم إقفال الفترة بنجاح',
+        journalEntryId: entryId.isEmpty ? null : entryId,
+        netIncome: incomeStatement.netIncome,
+      );
+    });
   }
 
   Future<ClosingResult> closeYearlyPeriod({
     required String periodId,
     required String userId,
   }) async {
-    final validation = await validateBeforeMonthlyClosing(periodId);
-    if (!validation.isValid) {
-      return ClosingResult(
-        success: false,
-        error: validation.errors.join(', '),
-        message: '',
-        journalEntryId: null,
+    return db.transaction(() async {
+      final validation = await validateBeforeMonthlyClosing(periodId);
+      if (!validation.isValid) {
+        return ClosingResult(
+          success: false,
+          error: validation.errors.join(', '),
+          message: '',
+          journalEntryId: null,
+        );
+      }
+
+      final period = await (db.select(
+        db.accountingPeriods,
+      )..where((p) => p.id.equals(periodId)))
+          .getSingle();
+
+      final incomeStatement = await reportService.getIncomeStatement(
+        startDate: period.startDate,
+        endDate: period.endDate,
       );
-    }
 
-    final period = await (db.select(
-      db.accountingPeriods,
-    )..where((p) => p.id.equals(periodId)))
-        .getSingle();
+      final entryId = await _createClosingEntry(
+        periodId: periodId,
+        netIncome: incomeStatement.netIncome,
+        periodEndDate: period.endDate,
+      );
 
-    final incomeStatement = await reportService.getIncomeStatement(
-      startDate: period.startDate,
-      endDate: period.endDate,
-    );
+      await (db.update(db.accountingPeriods)
+            ..where((p) => p.id.equals(periodId)))
+          .write(const AccountingPeriodsCompanion(isClosed: Value(true)));
 
-    await _createClosingEntry(
-      netIncome: Decimal.parse(incomeStatement.netIncome.toString()),
-      periodEndDate: period.endDate,
-    );
+      await _auditService.logCreate(
+        'AccountingPeriod',
+        periodId,
+        details: 'إقفال سنوي - صافي الربح: ${incomeStatement.netIncome}',
+      );
 
-    await (db.update(db.accountingPeriods)..where((p) => p.id.equals(periodId)))
-        .write(const AccountingPeriodsCompanion(isClosed: Value(true)));
-
-    await _auditService.logCreate(
-      'AccountingPeriod',
-      periodId,
-      details: 'إقفال سنوي - صافي الربح: ${incomeStatement.netIncome}',
-    );
-
-    return ClosingResult(
-      success: true,
-      error: null,
-      message: 'تم إقفال السنة المالية بنجاح',
-      journalEntryId: null,
-      netIncome: incomeStatement.netIncome,
-    );
+      return ClosingResult(
+        success: true,
+        error: null,
+        message: 'تم إقفال السنة المالية بنجاح',
+        journalEntryId: entryId.isEmpty ? null : entryId,
+        netIncome: incomeStatement.netIncome,
+      );
+    });
   }
 
   Future<String> _createClosingEntry({
+    required String periodId,
     required Decimal netIncome,
     required DateTime periodEndDate,
   }) async {
@@ -200,7 +209,11 @@ class FinancialClosingService {
     final entryId = const Uuid().v4();
     final retainedEarnings = await db.accountingDao.getAccountByCode('3010');
 
-    if (retainedEarnings == null) return '';
+    if (retainedEarnings == null) {
+      throw const BusinessException(
+        message: 'حساب الأرباح المحتجزة (3010) غير موجود؛ تعذر إقفال الفترة.',
+      );
+    }
 
     final allAccounts = await db.accountingDao.getAllAccounts();
     final revenueAccounts = allAccounts.where(
@@ -278,6 +291,7 @@ class FinancialClosingService {
           'إقفال período - ${periodEndDate.toLocal().toString().split(' ')[0]}',
       date: Value(periodEndDate),
       referenceType: const Value('PERIOD_CLOSING'),
+      referenceId: Value(periodId),
       status: const Value('POSTED'),
       postedAt: Value(DateTime.now()),
     );

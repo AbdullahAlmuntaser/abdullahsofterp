@@ -53,11 +53,27 @@ class BackupService {
         );
       }
 
-      // Force WAL checkpoint to ensure all data is flushed to the main file
+      // A backup of only the main file is safe only after WAL has been
+      // checkpointed successfully. Never silently continue on a busy WAL.
       try {
-        await database.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
-      } catch (_) {
-        // WAL mode may not be active; proceed anyway
+        final checkpoint = await database
+            .customSelect('PRAGMA wal_checkpoint(TRUNCATE)')
+            .getSingle();
+        final busy = checkpoint.data.values.first;
+        if (busy is int && busy != 0) {
+          return BackupResult(
+            success: false,
+            message: 'قاعدة البيانات مشغولة ولم تكتمل مزامنة سجل WAL. أعد المحاولة.',
+            errorCode: 'WAL_CHECKPOINT_BUSY',
+          );
+        }
+      } catch (e) {
+        return BackupResult(
+          success: false,
+          message: 'تعذر تأمين بيانات قاعدة البيانات قبل النسخ الاحتياطي: ${e.toString()}',
+          errorCode: 'WAL_CHECKPOINT_FAILED',
+          error: e,
+        );
       }
 
       // Generate backup filename
@@ -78,24 +94,44 @@ class BackupService {
         );
       }
 
-      // Verify backup integrity
+      // Verify the copied backup file itself, using the same SQLCipher
+      // key as the application database. Checking 'database' here would only
+      // re-check the live database and would not validate the copied file.
+      sqlite.Database? backupDb;
       try {
-        final testDb = await database
-            .customSelect(
-              'PRAGMA integrity_check',
-            )
-            .get();
-        final testResult = testDb.first.data.values.first.toString();
-        if (testResult != 'ok') {
+        backupDb = sqlite.sqlite3.open(
+          backupFile.path,
+          mode: sqlite.OpenMode.readOnly,
+        );
+        if (!SecurityService.useFakeKeyForTesting) {
+          final key = await SecurityService.getDatabaseKey();
+          final escapedKey = key.replaceAll("'", "''");
+          backupDb.execute("PRAGMA key = '$escapedKey'");
+        }
+        final integrityRows = backupDb.select('PRAGMA integrity_check;');
+        final integrityResult = integrityRows.isEmpty
+            ? 'no integrity result'
+            : integrityRows.first.values.first.toString();
+        if (integrityResult != 'ok') {
           await backupFile.delete();
           return BackupResult(
             success: false,
-            message: 'النسخة الاحتياطية تالفة: $testResult',
+            message: 'النسخة الاحتياطية تالفة: $integrityResult',
             errorCode: 'BACKUP_CORRUPT',
           );
         }
-      } catch (_) {
-        // Backup file integrity check is optional
+      } catch (e) {
+        if (await backupFile.exists()) {
+          await backupFile.delete();
+        }
+        return BackupResult(
+          success: false,
+          message: 'تعذر التحقق من سلامة ملف النسخة الاحتياطية: ${e.toString()}',
+          errorCode: 'BACKUP_VALIDATION_FAILED',
+          error: e,
+        );
+      } finally {
+        backupDb?.dispose();
       }
 
       // Create metadata file
@@ -209,23 +245,45 @@ class BackupService {
       // Get current database file
       final dbFile = await _getDatabaseFile();
 
-      // Create a pre-restore safety backup
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      // Checkpoint WAL before copying the live database file. Copying first
+      // could omit committed data that is still present in the WAL sidecar.
+      try {
+        final checkpoint = await database
+            .customSelect('PRAGMA wal_checkpoint(TRUNCATE)')
+            .getSingle();
+        final busy = checkpoint.data.values.first;
+        if (busy is int && busy != 0) {
+          throw StateError(
+            'WAL checkpoint could not complete (busy=$busy); restore was cancelled.',
+          );
+        }
+      } catch (e) {
+        debugPrint('Backup: WAL checkpoint failed; restore cancelled: $e');
+        return BackupResult(
+          success: false,
+          message: 'تعذر تأمين قاعدة البيانات الحالية قبل الاستعادة. لم يتم تنفيذ الاستعادة.',
+          errorCode: 'PRE_RESTORE_CHECKPOINT_FAILED',
+          error: e,
+        );
+      }
+
+      // Create and verify a pre-restore safety backup after WAL checkpoint.
+      final timestamp = DateTime.now().microsecondsSinceEpoch;
       final preRestorePath = '${dbFile.path}.pre_restore_$timestamp.db';
       final preRestoreBackup = File(preRestorePath);
 
       if (await dbFile.exists()) {
+        final originalSize = await dbFile.length();
         await dbFile.copy(preRestoreBackup.path);
+        if (!await preRestoreBackup.exists() ||
+            await preRestoreBackup.length() != originalSize) {
+          throw StateError(
+            'Pre-restore safety backup verification failed; restore was cancelled.',
+          );
+        }
       }
 
       try {
-        // Force WAL checkpoint on current DB before restore
-        try {
-          await database.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
-        } catch (e) {
-          debugPrint('Backup: WAL checkpoint failed: $e');
-        }
-
         // Close current database connections
         await database.close();
 
@@ -253,15 +311,44 @@ class BackupService {
           backupPath: backupPath,
         );
       } catch (e) {
-        // Restore failed - attempt to restore pre-restore backup
+        // Restore failed after the live connection may have been closed.
+        // Restore the safety copy first, then create and register a fresh
+        // database instance so the application is not left using a closed DB.
+        Object? rollbackError;
         if (await preRestoreBackup.exists()) {
-          await preRestoreBackup.copy(dbFile.path);
+          try {
+            await preRestoreBackup.copy(dbFile.path);
+          } catch (restoreSafetyError) {
+            rollbackError = restoreSafetyError;
+            debugPrint(
+              'Backup: Failed to restore pre-restore safety copy: $restoreSafetyError',
+            );
+          }
         }
+
+        try {
+          AppDatabase.encryptionKey = SecurityService.useFakeKeyForTesting
+              ? null
+              : await SecurityService.getDatabaseKey();
+          database = AppDatabase();
+          if (di.sl.isRegistered<AppDatabase>()) {
+            di.sl.unregister<AppDatabase>();
+          }
+          di.sl.registerLazySingleton<AppDatabase>(() => database);
+        } catch (reopenError) {
+          rollbackError ??= reopenError;
+          debugPrint('Backup: Failed to reopen database after restore error: $reopenError');
+        }
+
         return BackupResult(
           success: false,
-          message: 'فشل استعادة النسخة الاحتياطية: ${e.toString()}',
-          errorCode: 'RESTORE_FAILED',
-          error: e,
+          message: rollbackError == null
+              ? 'فشلت الاستعادة؛ أُعيدت قاعدة البيانات السابقة وتمت إعادة فتح الاتصال.'
+              : 'فشلت الاستعادة، وتعذر إكمال استعادة الحالة السابقة: $rollbackError',
+          errorCode: rollbackError == null
+              ? 'RESTORE_FAILED_ROLLED_BACK'
+              : 'RESTORE_FAILED_ROLLBACK_ERROR',
+          error: rollbackError ?? e,
         );
       }
     } catch (e) {

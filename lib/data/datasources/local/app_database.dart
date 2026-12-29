@@ -1037,21 +1037,59 @@ Future<bool> _isPlainSqliteDatabase(File file) async {
 }
 
 Future<void> _backupAndDelete(File file, String suffix) async {
-  final timestamp = DateTime.now().millisecondsSinceEpoch;
+  if (!await file.exists()) {
+    throw FileSystemException(
+      'Cannot back up a database file that does not exist.',
+      file.path,
+    );
+  }
+
+  final timestamp = DateTime.now().microsecondsSinceEpoch;
   final backupPath = "${file.path}.${suffix}_$timestamp";
+  final backupFile = File(backupPath);
 
   try {
+    final originalSize = await file.length();
     await file.copy(backupPath);
-    debugPrint("DB: File backed up to $backupPath (${await file.length()} bytes)");
-  } catch (copyError) {
-    debugPrint("DB: WARNING - Failed to create backup: $copyError");
+
+    if (!await backupFile.exists()) {
+      throw FileSystemException(
+        'Database backup was not created.',
+        backupPath,
+      );
+    }
+
+    final backupSize = await backupFile.length();
+    if (backupSize != originalSize) {
+      throw FileSystemException(
+        'Database backup size mismatch: original=$originalSize, backup=$backupSize.',
+        backupPath,
+      );
+    }
+
+    debugPrint(
+      "DB: Backup verified at $backupPath ($backupSize bytes).",
+    );
+  } catch (backupError) {
+    debugPrint(
+      "DB: ERROR - Backup verification failed; original database preserved: $backupError",
+    );
+    try {
+      if (await backupFile.exists()) await backupFile.delete();
+    } catch (_) {
+      // Keep the original database even if a partial backup cannot be removed.
+    }
+    rethrow;
   }
 
   try {
     await file.delete();
-    debugPrint("DB: Original file deleted.");
+    debugPrint("DB: Original file deleted after backup verification.");
   } catch (deleteError) {
-    debugPrint("DB: WARNING - Failed to delete file: $deleteError");
+    debugPrint(
+      "DB: ERROR - Verified backup exists, but original file could not be deleted: $deleteError",
+    );
+    rethrow;
   }
 }
 
@@ -1140,8 +1178,9 @@ Future<QueryExecutor> _connectWithRecovery({bool isRetry = false}) async {
       final size = await file.length();
       debugPrint("DB: Existing file size=$size bytes");
       if (size == 0) {
-        await file.delete();
-        debugPrint("DB: Deleted empty database file.");
+        // Preserve even an empty/corrupt file before removing it.
+        await _backupAndDelete(file, 'empty');
+        debugPrint("DB: Backed up and deleted empty database file.");
       } else if (size < 100) {
         await _backupAndDelete(file, 'corrupted');
         debugPrint("DB: Backed up and deleted tiny database file ($size bytes).");

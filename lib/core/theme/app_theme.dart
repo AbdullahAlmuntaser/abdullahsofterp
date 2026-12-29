@@ -83,7 +83,7 @@ class AppTheme {
           color: base.colorScheme.onSurface,
         ),
       ),
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         elevation: 2,
         shadowColor: base.colorScheme.shadow,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -124,7 +124,7 @@ class AppTheme {
           vertical: 16,
         ),
       ),
-      dialogTheme: DialogTheme(
+      dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         titleTextStyle: GoogleFonts.cairo(
           fontSize: 20,
@@ -162,7 +162,7 @@ class AppTheme {
           color: base.colorScheme.onSurface,
         ),
       ),
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         elevation: 2,
         shadowColor: base.colorScheme.shadow,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -203,7 +203,7 @@ class AppTheme {
           vertical: 16,
         ),
       ),
-      dialogTheme: DialogTheme(
+      dialogTheme: DialogThemeData(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         titleTextStyle: GoogleFonts.cairo(
           fontSize: 20,
