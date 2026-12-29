@@ -311,15 +311,44 @@ class BackupService {
           backupPath: backupPath,
         );
       } catch (e) {
-        // Restore failed - attempt to restore pre-restore backup
+        // Restore failed after the live connection may have been closed.
+        // Restore the safety copy first, then create and register a fresh
+        // database instance so the application is not left using a closed DB.
+        Object? rollbackError;
         if (await preRestoreBackup.exists()) {
-          await preRestoreBackup.copy(dbFile.path);
+          try {
+            await preRestoreBackup.copy(dbFile.path);
+          } catch (restoreSafetyError) {
+            rollbackError = restoreSafetyError;
+            debugPrint(
+              'Backup: Failed to restore pre-restore safety copy: $restoreSafetyError',
+            );
+          }
         }
+
+        try {
+          AppDatabase.encryptionKey = SecurityService.useFakeKeyForTesting
+              ? null
+              : await SecurityService.getDatabaseKey();
+          database = AppDatabase();
+          if (di.sl.isRegistered<AppDatabase>()) {
+            di.sl.unregister<AppDatabase>();
+          }
+          di.sl.registerLazySingleton<AppDatabase>(() => database);
+        } catch (reopenError) {
+          rollbackError ??= reopenError;
+          debugPrint('Backup: Failed to reopen database after restore error: $reopenError');
+        }
+
         return BackupResult(
           success: false,
-          message: 'فشل استعادة النسخة الاحتياطية: ${e.toString()}',
-          errorCode: 'RESTORE_FAILED',
-          error: e,
+          message: rollbackError == null
+              ? 'فشلت الاستعادة؛ أُعيدت قاعدة البيانات السابقة وتمت إعادة فتح الاتصال.'
+              : 'فشلت الاستعادة، وتعذر إكمال استعادة الحالة السابقة: $rollbackError',
+          errorCode: rollbackError == null
+              ? 'RESTORE_FAILED_ROLLED_BACK'
+              : 'RESTORE_FAILED_ROLLBACK_ERROR',
+          error: rollbackError ?? e,
         );
       }
     } catch (e) {
